@@ -1,0 +1,9 @@
+.env
+.env.*
+.local-postgres/
+.next/
+.next-prod/
+node_modules/
+coverage/
+*.tsbuildinfo
+*.pem
