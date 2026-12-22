@@ -1,0 +1,251 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum LeadStatus {
+  PENDING_ALLOCATION
+  ALLOCATED
+}
+
+enum SubscriptionStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+}
+
+model Service {
+  id                 String               @id @default(cuid())
+  name               String               @unique
+  slug               String               @unique
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  providerServices   ProviderService[]
+  leads              Lead[]
+  allocationRules    AllocationRule[]
+  allocationRotation AllocationRotation?
+}
+
+model Provider {
+  id               String            @id @default(cuid())
+  name             String            @unique
+  email            String            @unique
+  isActive         Boolean           @default(true)
+  monthlyQuota     Int               @default(10)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  providerServices ProviderService[]
+  quotas           ProviderQuota[]
+  assignments      LeadAssignment[]
+  allocationRules  AllocationRule[]
+  subscriptions    Subscription[]
+  payments         Payment[]
+  notifications    Notification[]
+
+  @@index([isActive])
+}
+
+model ProviderService {
+  providerId String
+  serviceId  String
+  provider   Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  service    Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, serviceId])
+  @@unique([providerId, serviceId])
+  @@index([serviceId])
+}
+
+model ProviderQuota {
+  id                  String           @id @default(cuid())
+  providerId          String
+  periodKey           String
+  quotaLimit          Int              @default(10)
+  usedCount           Int              @default(0)
+  isCurrent           Boolean          @default(true)
+  subscriptionCycleId String?          @unique
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  provider            Provider         @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  subscriptionCycle   Subscription?    @relation(fields: [subscriptionCycleId], references: [id], onDelete: SetNull)
+  assignments         LeadAssignment[]
+
+  // Note: PostgreSQL CHECK constraints (usedCount >= 0, usedCount <= quotaLimit, quotaLimit > 0)
+  // and partial unique index on (providerId) WHERE isCurrent = true are enforced in the SQL migration.
+  @@index([providerId, isCurrent])
+  @@index([providerId, periodKey])
+}
+
+model Lead {
+  id            String           @id @default(cuid())
+  customerName  String
+  mobileNumber  String
+  city          String
+  serviceId     String
+  description   String
+  status        LeadStatus       @default(PENDING_ALLOCATION)
+  pendingReason String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  allocatedAt   DateTime?
+  service       Service          @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  assignments   LeadAssignment[]
+  notifications Notification[]
+
+  @@unique([mobileNumber, serviceId])
+  @@index([serviceId, status])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([city])
+}
+
+model LeadAssignment {
+  id           String        @id @default(cuid())
+  leadId       String
+  providerId   String
+  quotaCycleId String
+  assignedAt   DateTime      @default(now())
+  lead         Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  provider     Provider      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  quotaCycle   ProviderQuota @relation(fields: [quotaCycleId], references: [id], onDelete: Restrict)
+  notification Notification?
+
+  @@unique([leadId, providerId])
+  @@index([providerId, assignedAt])
+  @@index([quotaCycleId])
+  @@index([leadId])
+}
+
+model AllocationRule {
+  id            String   @id @default(cuid())
+  serviceId     String
+  providerId    String
+  isMandatory   Boolean  @default(false)
+  rotationOrder Int?
+  service       Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  provider      Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([serviceId, providerId])
+  @@index([serviceId, isMandatory, rotationOrder])
+}
+
+model AllocationRotation {
+  id        String   @id @default(cuid())
+  serviceId String   @unique
+  nextIndex Int      @default(0)
+  updatedAt DateTime @updatedAt
+  service   Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+}
+
+model Subscription {
+  id            String             @id @default(cuid())
+  providerId    String
+  status        SubscriptionStatus @default(PENDING)
+  startedAt     DateTime?
+  expiresAt     DateTime?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  provider      Provider           @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  payments      Payment[]
+  providerQuota ProviderQuota?
+
+  @@index([providerId, status])
+}
+
+model Payment {
+  id                String         @id @default(cuid())
+  providerId        String
+  subscriptionId    String
+  externalPaymentId String         @unique
+  amount            Int
+  currency          String         @default("INR")
+  status            PaymentStatus  @default(PENDING)
+  createdAt         DateTime       @default(now())
+  processedAt       DateTime?
+  provider          Provider       @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  subscription      Subscription   @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  events            PaymentEvent[]
+
+  @@index([providerId, createdAt])
+  @@index([status])
+}
+
+model PaymentEvent {
+  id               String   @id @default(cuid())
+  externalEventId  String   @unique
+  paymentId        String?
+  eventType        String
+  payload          Json
+  processingStatus String
+  createdAt        DateTime @default(now())
+  processedAt      DateTime @default(now())
+  payment          Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId, createdAt])
+  @@index([eventType])
+}
+
+model Notification {
+  id           String             @id @default(cuid())
+  assignmentId String             @unique
+  providerId   String
+  leadId       String
+  status       NotificationStatus @default(PENDING)
+  attemptCount Int                @default(0)
+  lastError    String?
+  deliveryMode String?
+  nextRetryAt  DateTime?
+  lockedAt     DateTime?
+  sentAt       DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  assignment   LeadAssignment     @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  provider     Provider           @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  lead         Lead               @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRetryAt])
+  @@index([status, lockedAt])
+  @@index([providerId])
+  @@index([leadId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  action     String
+  entityType String
+  entityId   String
+  actor      String   @default("system")
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model RateLimitEntry {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+
+  @@index([resetAt])
+}
