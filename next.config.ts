@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  distDir: process.env.NODE_ENV === "development" ? ".next" : ".next-prod",
+  distDir: process.env.VERCEL || process.env.NODE_ENV === "development" ? ".next" : ".next-prod",
   outputFileTracingRoot: process.cwd(),
   poweredByHeader: false,
   reactStrictMode: true,
